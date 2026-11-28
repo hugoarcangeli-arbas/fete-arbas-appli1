@@ -961,7 +961,7 @@ html.dr-fullon, html.dr-fullon body { overflow: hidden; }
       <button class="hn" id="go-livre" type="button"><svg class="hn-ic" viewBox="0 0 32 32" aria-hidden="true"><path d="M6 6h9a3 3 0 0 1 3 3v17a2.5 2.5 0 0 0-2.5-2.5H6zM26 6h-5a3 3 0 0 0-3 3v17a2.5 2.5 0 0 1 2.5-2.5H26z" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linejoin="round"/></svg><span class="hn-t"><b>Livre d'or</b><small>Laisse un mot au Comité</small></span><span class="hn-go" aria-hidden="true">›</span></button>
       <button class="hn" id="go-membres" type="button"><svg class="hn-ic" viewBox="0 0 32 32" aria-hidden="true"><rect x="7" y="14" width="18" height="14" rx="3" fill="none" stroke="currentColor" stroke-width="2.4"/><path d="M11 14v-4a5 5 0 0 1 10 0v4" fill="none" stroke="currentColor" stroke-width="2.4"/><circle cx="16" cy="21" r="2" fill="currentColor"/></svg><span class="hn-t"><b>Espace membres</b></span><span class="hn-go" aria-hidden="true">›</span></button>
     </nav>
-    <p class="app-ver" id="app-ver">v128</p>
+    <p class="app-ver" id="app-ver">v129</p>
   </section>
   <div class="modal" id="inst-modal" role="dialog" aria-modal="true" aria-labelledby="inst-t" hidden>
     <div class="modal-box inst-box">
@@ -4357,10 +4357,13 @@ const VDO = (() => {
   const rint = (st, n) => Math.floor(rng(st) * n);
   function shuffle(st, a) { for (let i = a.length - 1; i > 0; i--) { const j = rint(st, i + 1); [a[i], a[j]] = [a[j], a[i]]; } return a; }
 
-  /* ---------- géométrie : 19 cases hexagonales (pointe en haut) ---------- */
-  function geometry() {
+  /* ---------- géométrie des plateaux (cases hexagonales, pointe en haut) ---------- */
+  // « classique » : 19 cases ; « grand » : 43 cases avec des lacs (inspiré d'une carte de Colonist)
+  const GRAND = [[4, 8, 12], [3, 5, 7, 9, 11, 13], [4, 8, 12], [1, 3, 7, 9, 13, 15], [2, 4, 6, 8, 10, 12, 14], [1, 3, 7, 9, 13, 15], [4, 8, 12], [3, 5, 7, 9, 11, 13], [4, 8, 12]];
+  function geometry(map) {
     const hexes = [];
-    for (let q = -2; q <= 2; q++) for (let r = -2; r <= 2; r++) if (Math.abs(q + r) <= 2) hexes.push({ q, r, x: Math.sqrt(3) * (q + r / 2), y: 1.5 * r });
+    if (map === "grand") GRAND.forEach((row, r) => row.forEach((X) => hexes.push({ x: (X - 8) * Math.sqrt(3) / 2, y: (r - 4) * 1.5 })));
+    else for (let q = -2; q <= 2; q++) for (let r = -2; r <= 2; r++) if (Math.abs(q + r) <= 2) hexes.push({ q, r, x: Math.sqrt(3) * (q + r / 2), y: 1.5 * r });
     const V = [], vkey = new Map(), E = [], ekey = new Map();
     const vid = (x, y) => {
       const k = Math.round(x * 100) + "," + Math.round(y * 100);
@@ -4384,32 +4387,62 @@ const VDO = (() => {
     const coast = E.map((e, i) => i).filter((i) => E[i].hexes.length === 1)
       .sort((i, j) => ang(E[i]) - ang(E[j]));
     function ang(e) { return Math.atan2((V[e.a].y + V[e.b].y) / 2, (V[e.a].x + V[e.b].x) / 2); }
-    return { hexes, V, E, coast };
+    // cadre d'affichage : le plateau et ses marchés, avec une marge
+    const xs = V.map((v) => v.x), ys = V.map((v) => v.y), m = 1.7;
+    const vb = { x: Math.min(...xs) - m, y: Math.min(...ys) - m, w: Math.max(...xs) - Math.min(...xs) + 2 * m, h: Math.max(...ys) - Math.min(...ys) + 2 * m };
+    if (map !== "grand") Object.assign(vb, { x: -5.45, y: -5.1, w: 10.9, h: 10.2 });   // cadre d'origine, inchangé
+    return { map: map === "grand" ? "grand" : "classique", hexes, V, E, coast, vb };
   }
-  const G = geometry();
+  const GEO = {};
+  const geoOf = (m) => { const k = m === "grand" ? "grand" : "classique"; return GEO[k] || (GEO[k] = geometry(k)); };
+  let G = geoOf("classique");
+  const use = (st) => { G = geoOf(st && st.map); };
 
   /* ---------- nouvelle partie ---------- */
   // cfg : { players: [{ name, bot, color }], target: 10, discard: 7, seed }
   function newGame(cfg) {
     const n = cfg.players.length;
     const st = { seed: (cfg.seed >>> 0) || 1, cfg: { target: cfg.target || 10, discard: cfg.discard || 7 } };
-    // Cases : 3 de chaque ressource + 3 cases tirées au hasard (jamais plus de 4 par ressource) + la grotte
-    const bonus = shuffle(st, RES.slice()).slice(0, 3);
-    const kinds = shuffle(st, [...RES.flatMap((r) => [r, r, r]), ...bonus, "grotte"]);
-    // Jetons : 18, de 2 à 12 sans 7, répartis comme dans le jeu de base ; jamais deux numéros rouges (6, 8) voisins
-    const tokens = [2, 3, 3, 4, 4, 5, 5, 6, 6, 8, 8, 9, 9, 10, 10, 11, 11, 12];
+    st.map = cfg.map === "grand" ? "grand" : "classique"; G = geoOf(st.map);
+    const big = st.map === "grand";
+    // Cases : autant de chaque ressource, plus quelques cases tirées au hasard (une seule de plus au maximum par ressource), plus la grotte
+    //   classique : 3 de chaque + 3 au hasard (19 cases) ; grand : 8 de chaque + 2 au hasard (43 cases)
+    const per = big ? 8 : 3, bonus = shuffle(st, RES.slice()).slice(0, big ? 2 : 3);
+    const kinds = shuffle(st, [...RES.flatMap((r) => Array(per).fill(r)), ...bonus, "grotte"]);
+    // Jetons de 2 à 12 sans 7 ; jamais deux numéros rouges (6, 8) voisins
+    //   classique : les 18 du jeu de base ; grand : 42 jetons dans les mêmes proportions
+    const tokens = big ? [2, 2, 12, 12, ...[3, 4, 5, 9, 10, 11].flatMap((n) => Array(5).fill(n)), ...[6, 8].flatMap((n) => Array(4).fill(n))]
+      : [2, 3, 3, 4, 4, 5, 5, 6, 6, 8, 8, 9, 9, 10, 10, 11, 11, 12];
     let nums;
-    for (let tries = 0; tries < 2000; tries++) {
+    for (let tries = 0; tries < (big ? 20000 : 2000); tries++) {
       const tk = shuffle(st, tokens.slice()); nums = []; let k = 0;
       kinds.forEach((kd, i) => { nums[i] = RES.includes(kd) ? tk[k++] : 0; });
       const red = (x) => x === 6 || x === 8;
       if (G.hexes.every((h, i) => !red(nums[i]) || h.nb.every((j) => !red(nums[j])))) break;
     }
     st.tiles = kinds.map((k, i) => ({ k, n: nums[i] }));
-    // Marchés : 9 sur la côte (4 généraux, 1 par ressource), régulièrement espacés
-    const types = shuffle(st, ["3", "3", "3", "3", ...RES]);
-    const off = rint(st, 3);
-    st.ports = types.map((t, i) => ({ e: G.coast[(off + Math.round(i * G.coast.length / 9)) % G.coast.length], t }));
+    // Marchés : classique, 9 sur la côte (4 généraux, 1 par ressource), régulièrement espacés ;
+    // grand, 15 sur la côte et au bord des lacs (5 généraux, 2 par ressource), bien écartés les uns des autres
+    if (big) {
+      const types = shuffle(st, ["3", "3", "3", "3", "3", ...RES, ...RES]);
+      const mid = (e) => ({ x: (G.V[G.E[e].a].x + G.V[G.E[e].b].x) / 2, y: (G.V[G.E[e].a].y + G.V[G.E[e].b].y) / 2 });
+      let pick = [];
+      for (let dmin = 2.8; pick.length < types.length && dmin > 1; dmin -= 0.1) {
+        for (let k = 0; k < 60 && pick.length < types.length; k++) {
+          pick = [];
+          shuffle(st, G.coast.slice()).forEach((e) => {
+            if (pick.length >= types.length) return;
+            const a = mid(e);
+            if (pick.every((f) => { const b = mid(f); return Math.hypot(a.x - b.x, a.y - b.y) >= dmin; })) pick.push(e);
+          });
+        }
+      }
+      st.ports = types.map((t, i) => ({ e: pick[i], t }));
+    } else {
+      const types = shuffle(st, ["3", "3", "3", "3", ...RES]);
+      const off = rint(st, 3);
+      st.ports = types.map((t, i) => ({ e: G.coast[(off + Math.round(i * G.coast.length / 9)) % G.coast.length], t }));
+    }
     st.vport = {};
     st.ports.forEach((p) => { st.vport[G.E[p.e].a] = p.t; st.vport[G.E[p.e].b] = p.t; });
     st.bear = st.tiles.findIndex((t) => t.k === "grotte");
@@ -4828,11 +4861,13 @@ const VDO = (() => {
     return v;
   }
 
-  return {
-    RES, RES_NOM, COST, LIMITS, DECK, CARTE_NOM, COLORS, G, PATOU_TOURS,
-    newGame, act, points, publicPoints, breakdown, rate, canHouse, canRoad, housesOk, roadsOk, hotelsOk, bearTiles, victimsOf,
-    playable, waitingFor, view, total, has, roadLength, cur, bearBlocked, rng, rint
-  };
+  const withMap = (f) => (st, ...a) => { use(st); return f(st, ...a); };
+  const API = { newGame, total, has, rng, rint, geoOf };
+  Object.entries({ act, points, publicPoints, breakdown, rate, canHouse, canRoad, housesOk, roadsOk, hotelsOk, bearTiles, victimsOf,
+    playable, waitingFor, view, roadLength, cur, bearBlocked }).forEach(([k, f]) => { API[k] = withMap(f); });
+  Object.assign(API, { RES, RES_NOM, COST, LIMITS, DECK, CARTE_NOM, COLORS, PATOU_TOURS, MAPS: ["classique", "grand"] });
+  Object.defineProperty(API, "G", { get: () => G, enumerable: true });
+  return API;
 })();
 
 
@@ -4842,7 +4877,8 @@ const VDO = (() => {
    ========================================================= */
 const VDOBot = (() => {
   const V = (typeof VDO !== "undefined") ? VDO : require("./vdo-core.js");
-  const { RES, COST, G } = V;
+  const { RES, COST } = V;
+  let G = V.G;   // géométrie du plateau de la partie en cours (reprise à chaque décision)
   const PIPS = { 2: 1, 3: 2, 4: 3, 5: 4, 6: 5, 8: 5, 9: 4, 10: 3, 11: 2, 12: 1 };
   const pips = (st, h) => (RES.includes(st.tiles[h].k) ? PIPS[st.tiles[h].n] || 0 : 0);
 
@@ -4985,7 +5021,10 @@ const VDOBot = (() => {
     if (st.trade) return { t: "cancelTrade" };
     return { t: "end" };
   }
-  return { decide, vScore };
+  return {
+    decide: (st, ...a) => { G = V.geoOf(st.map); return decide(st, ...a); },
+    vScore: (st, ...a) => { G = V.geoOf(st.map); return vScore(st, ...a); }
+  };
 })();
 
 
@@ -5013,16 +5052,17 @@ const VDO_HOTEL = '<path d="M6 46 V14 H14 V6 H34 V14 H42 V46 Z" stroke-width="3"
 const VDO_CARTE_COL = { ours: "#4a2f22", point: "#c9952b", chantier: "#7a6a5a", coup: "#2f8f6a", monopole: "#2b4c7e", patou: "#5b8fb0", marche: "#b3261e", fete: "#0b6f74" };
 
 function vallee(stage, hud) {
-  const V = VDO, Bt = VDOBot, G = V.G, RES = V.RES;
+  const V = VDO, Bt = VDOBot, RES = V.RES;
+  let G = V.G, VB = G.vb;   // plateau de la partie affichée (classique ou grand)
+  const syncMap = () => { G = V.geoOf(st && st.map); VB = G.vb; };
   let ME = 0;
   let net = null;   // en ligne : { role: "host" | "client", code, set, ids, ... } ; null contre les ordis sur ce téléphone
   let F = null;     // arbitre en ligne : la partie complète (st n'est alors que la vue du joueur)
   let st = null, mode = null, sel = null, timer = null, dead = false, sheet = null, cam = { s: 1, x: 0, y: 0 };
   let tradeDraft = null, busyUntil = 0, rolling = null, fly = [];
   const anim = { pieces: new Map(), bear: null };   // départs d'animations, reprises sans à-coup entre deux affichages
-  const VB = { x: -5.45, y: -5.1, w: 10.9, h: 10.2 };
   const SPEED = { setup: 1100, roll: 900, act: 1200, reply: 800, dice: 1000 };
-  const prefs = Object.assign({ name: Online.name() || "", bots: 2, color: "rouge", target: 10, discard: 7 }, store.get("arbas-vdo") || {});
+  const prefs = Object.assign({ name: Online.name() || "", bots: 2, color: "rouge", target: 10, discard: 7, map: 0 }, store.get("arbas-vdo") || {});
   const pname = (p) => (p === ME ? "Toi" : st.players[p].name);
   const col = (p) => VDO_PCOL[st.players[p].color] || VDO_PCOL.bleu;
   const now = () => performance.now();
@@ -5031,6 +5071,7 @@ function vallee(stage, hud) {
   const deckLen = () => (st.deck ? st.deck.length : st.deckLeft || 0);
   const TIMERS = [30, 45, 60, 90, 0];
   const timerLabel = (s) => (s ? s + " s" : "Sans");
+  const MAPS = ["classique", "grand"], MAP_LAB = ["Classique (19 cases)", "Grand (43 cases)"];   // réglage « map » : 0 ou 1
 
   const noZoom = lockZoom();
   setupScreen();
@@ -5043,6 +5084,7 @@ function vallee(stage, hud) {
       <h2>La Vallée de l'Ours</h2>
       <p>Construis routes, maisons et hôtels dans la vallée. Le premier à <b>${prefs.target} points</b> gagne. Attention à l'ours !</p>
       <label class="vd-field"><span>Ton prénom</span><input class="mo-input" id="vd-name" maxlength="16" autocomplete="given-name" value="${escH(prefs.name)}"></label>
+      <div class="vd-field"><span>Plateau</span><div class="seg" id="vd-map">${MAP_LAB.map((l, n) => `<button type="button" data-v="${n}" class="${n === (prefs.map || 0) ? "on" : ""}">${l}</button>`).join("")}</div></div>
       <div class="vd-field"><span>Nombre d'ordis</span><div class="seg" id="vd-bots">${[1, 2, 3].map((n) => opt(n, prefs.bots)).join("")}</div></div>
       <div class="vd-field"><span>Ta couleur</span><div class="vd-colors" id="vd-col">${V.COLORS.map((c) => `<button type="button" data-c="${c}" class="${c === prefs.color ? "on" : ""}" style="background:${VDO_PCOL[c][0]}" aria-label="${VDO_PNOM[c]}"></button>`).join("")}</div></div>
       <div class="vd-field"><span>Points pour gagner</span><div class="seg" id="vd-target">${[6, 8, 10, 12].map((n) => opt(n, prefs.target)).join("")}</div></div>
@@ -5057,7 +5099,7 @@ function vallee(stage, hud) {
       </div>` : ""}
     </div></div>`;
     const seg = (id, key) => $(id).querySelectorAll("button").forEach((b) => b.addEventListener("click", () => { prefs[key] = +b.dataset.v; $(id).querySelectorAll("button").forEach((x) => x.classList.toggle("on", x === b)); }));
-    seg("vd-bots", "bots"); seg("vd-target", "target"); seg("vd-disc", "discard");
+    seg("vd-bots", "bots"); seg("vd-target", "target"); seg("vd-disc", "discard"); seg("vd-map", "map");
     $("vd-col").querySelectorAll("button").forEach((b) => b.addEventListener("click", () => { prefs.color = b.dataset.c; $("vd-col").querySelectorAll("button").forEach((x) => x.classList.toggle("on", x === b)); }));
     const getName = () => {
       const nm = $("vd-name").value.replace(/\s+/g, " ").trim().slice(0, 16);
@@ -5088,7 +5130,7 @@ function vallee(stage, hud) {
       const names = VDO_BOTS.slice().sort(() => Math.random() - 0.5);
       const players = [{ name: nm, color: prefs.color }];
       for (let i = 0; i < prefs.bots; i++) players.push({ name: names[i], bot: true, color: others[i] });
-      st = V.newGame({ players, seed: (Math.random() * 4294967295) >>> 0, target: prefs.target, discard: prefs.discard });
+      st = V.newGame({ players, seed: (Math.random() * 4294967295) >>> 0, target: prefs.target, discard: prefs.discard, map: MAPS[prefs.map || 0] });
       cam = { s: 1, x: 0, y: 0 }; anim.pieces.clear(); anim.bear = null; busyUntil = 0; tradeDraft = null;
       loop();
     });
@@ -5105,20 +5147,21 @@ function vallee(stage, hud) {
       const room = net.room; if (!room) return;
       const P = Object.entries(room.p || {}).sort((a, b) => (a[1].j || 0) - (b[1].j || 0));
       const set = room.set || {}, mine = net.role === "host", humans = P.length, total = humans + (set.bots || 0);
-      const seg = (k, vals, lab) => `<div class="vd-field"><span>${lab}</span><div class="seg" data-k="${k}">${vals.map((v) => `<button type="button" data-v="${v}" class="${set[k] === v ? "on" : ""}"${mine ? "" : " disabled"}${k === "bots" && humans + v > VDNet.MAX ? " disabled" : ""}>${k === "timer" ? timerLabel(v) : v}</button>`).join("")}</div></div>`;
+      const seg = (k, vals, lab) => `<div class="vd-field"><span>${lab}</span><div class="seg" data-k="${k}">${vals.map((v) => `<button type="button" data-v="${v}" class="${(k === "map" ? prefs.map || 0 : set[k]) === v ? "on" : ""}"${mine ? "" : " disabled"}${k === "bots" && humans + v > VDNet.MAX ? " disabled" : ""}>${k === "timer" ? timerLabel(v) : k === "map" ? MAP_LAB[v] : v}</button>`).join("")}</div></div>`;
       stage.innerHTML = `<div class="vd"><div class="vd-form vd-lobby">
         <h2>La Vallée de l'Ours en ligne</h2>
         <p>Code de la partie, à donner aux autres joueurs :</p>
         <p class="vd-bigcode">${code}</p>
         <h3>Joueurs (${humans}${set.bots ? ` + ${set.bots} ordi${set.bots > 1 ? "s" : ""}` : ""})</h3>
         <ul class="vd-who">${P.map(([id, x]) => `<li><i class="dot" style="background:${(VDO_PCOL[x.c] || VDO_PCOL.bleu)[0]}"></i>${escH(x.n)}${id === room.host ? " <small>(crée la partie)</small>" : ""}${id === Online.uid() ? " <small>(toi)</small>" : ""}</li>`).join("")}</ul>
-        ${seg("bots", [0, 1, 2], "Ordis")}${seg("target", [6, 8, 10, 12], "Points pour gagner")}${seg("discard", [7, 9, 11], "Cartes en main avant de défausser sur un 7")}${seg("timer", TIMERS, "Temps pour jouer (+10 s par construction, achat ou échange conclu)")}
+        ${mine ? seg("map", [0, 1], "Plateau") : ""}${seg("bots", [0, 1, 2], "Ordis")}${seg("target", [6, 8, 10, 12], "Points pour gagner")}${seg("discard", [7, 9, 11], "Cartes en main avant de défausser sur un 7")}${seg("timer", TIMERS, "Temps pour jouer (+10 s par construction, achat ou échange conclu)")}
         <p class="mo-err" id="vd-lerr" role="alert">${mine ? (humans < 2 ? "Il faut au moins un autre joueur connecté." : total > VDNet.MAX ? `${VDNet.MAX} joueurs au plus, ordis compris.` : "") : "Le créateur de la partie choisit les réglages et lance la partie."}</p>
         ${mine ? `<button type="button" class="btn primary" id="vd-lgo"${humans >= 2 && total <= VDNet.MAX ? "" : " disabled"}>Lancer la partie</button>` : ""}
         <button type="button" class="btn ghost" id="vd-lquit">Quitter la salle</button>
       </div></div>`;
       if (mine) stage.querySelectorAll(".seg[data-k] button").forEach((b) => b.addEventListener("click", () => {
         const k = b.closest(".seg").dataset.k, v = +b.dataset.v;
+        if (k === "map") { prefs.map = v; store.set("arbas-vdo", prefs); draw(); return; }   // choix gardé sur le téléphone du créateur
         const ns = { ...set, [k]: v }; if (k !== "bots") { prefs[k] = v; store.set("arbas-vdo", prefs); }
         net.room.set = ns; draw(); VDNet.setSet(code, ns).catch(() => {});
       }));
@@ -5155,7 +5198,7 @@ function vallee(stage, hud) {
     });
     const names = VDO_BOTS.filter((n) => !players.some((p) => p.name === n)).sort(() => Math.random() - 0.5);
     for (let i = 0; i < (set.bots || 0); i++) { const c = V.COLORS.find((k) => !used.has(k)); used.add(c); players.push({ name: names[i], bot: true, color: c }); ids.push(null); }
-    F = V.newGame({ players, seed: (Math.random() * 4294967295) >>> 0, target: set.target || 10, discard: set.discard || 7 });
+    F = V.newGame({ players, seed: (Math.random() * 4294967295) >>> 0, target: set.target || 10, discard: set.discard || 7, map: MAPS[prefs.map || 0] });
     Object.assign(net, { started: true, set, ids, g: Date.now(), clk: { key: null, end: 0 }, timedOut: {}, busyUntil: 0, pubBusy: false, pubDirty: false });
     ME = ids.indexOf(Online.uid());
     st = null; cam = { s: 1, x: 0, y: 0 }; anim.pieces.clear(); anim.bear = null; tradeDraft = null;
@@ -5432,6 +5475,7 @@ function vallee(stage, hud) {
 
   /* ---------- affichage ---------- */
   function render() {
+    syncMap();
     if (dead || !st) return;
     const mine = V.waitingFor(st).includes(ME) && !rolling;
     autoMode();
@@ -5558,6 +5602,7 @@ function vallee(stage, hud) {
     return ` class="vd-drop" style="animation-delay:-${Math.round(dt)}ms"`;
   }
   function boardSvg() {
+    syncMap();
     const out = [`<defs><linearGradient id="vdShade" x1="0" y1="0" x2=".35" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".32"/><stop offset=".45" stop-color="#fff" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity=".32"/></linearGradient></defs>`];
     // marchés : face au milieu de leur arête, à égale distance des deux carrefours
     st.ports.forEach((p) => {
@@ -5701,7 +5746,7 @@ function vallee(stage, hud) {
   }
   function setCam(s, x, y) {
     cam.s = Math.max(1, Math.min(2.6, s));
-    const lim = (v) => Math.max(-(cam.s - 1) * 5.4, Math.min((cam.s - 1) * 5.4, v));
+    const L = VB.w / 2, lim = (v) => Math.max(-(cam.s - 1) * L, Math.min((cam.s - 1) * L, v));
     cam.x = cam.s === 1 ? 0 : lim(x); cam.y = cam.s === 1 ? 0 : lim(y);
     const g = $("vd-cam"); if (g) g.setAttribute("transform", `translate(${cam.x} ${cam.y}) scale(${cam.s})`);
   }
