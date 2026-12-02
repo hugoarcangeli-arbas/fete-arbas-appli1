@@ -894,6 +894,18 @@ html.dr-fullon, html.dr-fullon body { overflow: hidden; }
 .dr-card .dr-title { margin: 0; font: 400 clamp(20px, 6vw, 28px)/1.1 var(--display); text-transform: uppercase; text-align: center; }
 .dr-card > .dr-title { grid-column: 2; }
 .dr-cap { display: inline-block; flex: none; vertical-align: middle; pointer-events: none; user-select: none; }
+
+/* v131 : plein écran tourné (téléphone tenu en portrait, sans vrai plein écran) : toute la page pivote d'un quart de tour */
+html.dr-rot, html.dr-rot body { overflow: hidden; }
+html.dr-rot body { position: fixed; top: 0; left: 0; width: var(--rw); height: var(--rh); margin: 0; transform-origin: 0 0; transform: translateX(var(--rh)) rotate(90deg); }
+html.dr-rot .dr-game.full { position: absolute; width: var(--rw); height: var(--rh); }
+html.dr-rot .dr-sheet { position: absolute; inset: 0; width: var(--rw); height: var(--rh); }
+html.dr-rot .dr-sheet.card .dr-sheet-box { width: min(760px, 100%); max-height: calc(var(--rh) - 20px); }
+html.dr-rot .dr-card { display: grid; grid-template-columns: auto 1fr; grid-template-rows: auto auto 1fr auto; column-gap: 16px; align-items: start; }
+html.dr-rot .dr-card .dr-img { grid-row: 1 / 5; width: auto; height: calc(var(--rh) - 64px); max-height: 420px; }
+html.dr-rot .dr-card > :not(.dr-img) { grid-column: 2; }
+html.dr-rot .dr-card .dr-rule { font-size: 18px; }
+html.dr-rot .dr-sheet:not(.card) .dr-sheet-box { max-height: var(--rh); border-radius: 22px 22px 0 0; }
 /* DRAC-CSS-END */
 </style>
 
@@ -962,7 +974,7 @@ html.dr-fullon, html.dr-fullon body { overflow: hidden; }
       <button class="hn" id="go-livre" type="button"><svg class="hn-ic" viewBox="0 0 32 32" aria-hidden="true"><path d="M6 6h9a3 3 0 0 1 3 3v17a2.5 2.5 0 0 0-2.5-2.5H6zM26 6h-5a3 3 0 0 0-3 3v17a2.5 2.5 0 0 1 2.5-2.5H26z" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linejoin="round"/></svg><span class="hn-t"><b>Livre d'or</b><small>Laisse un mot au Comité</small></span><span class="hn-go" aria-hidden="true">›</span></button>
       <button class="hn" id="go-membres" type="button"><svg class="hn-ic" viewBox="0 0 32 32" aria-hidden="true"><rect x="7" y="14" width="18" height="14" rx="3" fill="none" stroke="currentColor" stroke-width="2.4"/><path d="M11 14v-4a5 5 0 0 1 10 0v4" fill="none" stroke="currentColor" stroke-width="2.4"/><circle cx="16" cy="21" r="2" fill="currentColor"/></svg><span class="hn-t"><b>Espace membres</b></span><span class="hn-go" aria-hidden="true">›</span></button>
     </nav>
-    <p class="app-ver" id="app-ver">v130</p>
+    <p class="app-ver" id="app-ver">v131</p>
   </section>
   <div class="modal" id="inst-modal" role="dialog" aria-modal="true" aria-labelledby="inst-t" hidden>
     <div class="modal-box inst-box">
@@ -7123,7 +7135,7 @@ function drac(stage, hud) {
         <div class="dr-tools">
           <button type="button" class="dr-tool dr-only-full" id="dr-quit2">Quitter</button>
           <button type="button" class="dr-tool dr-only-full" id="dr-join2">+ Joueur</button>
-          ${canFull() ? '<button type="button" class="dr-tool" id="dr-fs" aria-label="Plein écran">⤢ Plein écran</button>' : ""}
+          ${fsOffer() ? '<button type="button" class="dr-tool" id="dr-fs" aria-label="Plein écran">⤢ Plein écran</button>' : ""}
           <button type="button" class="dr-tool" id="dr-ov" aria-label="Voir tout le plateau">Tout le plateau</button>
         </div>
       </div>
@@ -7134,7 +7146,7 @@ function drac(stage, hud) {
     $("dr-ov").addEventListener("click", () => { if (!busy) overview(); });
     $("dr-join2").addEventListener("click", joinLate);
     $("dr-quit2").addEventListener("click", () => $("quit").click());
-    if ($("dr-fs")) $("dr-fs").addEventListener("click", toggleFull);
+    if ($("dr-fs")) $("dr-fs").addEventListener("click", fsClick);
     bindPan($("dr-view"));
     fit();
     G.players.forEach((p, i) => placePawn(i, false));
@@ -7146,7 +7158,9 @@ function drac(stage, hud) {
     const g = stage.querySelector(".dr-game"), full = isFull();
     if (g) g.classList.toggle("full", full);
     document.documentElement.classList.toggle("dr-fullon", full);
-    if ($("dr-fs")) $("dr-fs").textContent = fsEl() ? "⤡ Quitter le plein écran" : "⤢ Plein écran";
+    if (rot && innerWidth > innerHeight) { rot = false; document.documentElement.classList.remove("dr-rot"); }   // le téléphone a vraiment été tourné
+    if (rot) { const h = document.documentElement.style; h.setProperty("--rw", innerHeight + "px"); h.setProperty("--rh", innerWidth + "px"); }
+    if ($("dr-fs")) $("dr-fs").textContent = fsEl() || rot ? "⤡ Quitter le plein écran" : "⤢ Plein écran";
     if (full) { v.style.height = ""; return; }
     const top = v.getBoundingClientRect().top, bar = $("dr-bar");
     v.style.height = Math.max(320, innerHeight - top - (bar ? bar.offsetHeight : 120) - 10) + "px";
@@ -7173,8 +7187,20 @@ function drac(stage, hud) {
   /* ---------- paysage et plein écran ---------- */
   const LAND = matchMedia("(orientation: landscape) and (max-height: 620px)");
   const fsEl = () => document.fullscreenElement || document.webkitFullscreenElement;
-  const isFull = () => LAND.matches || !!fsEl();
+  // « rot » : plein écran tourné d'un quart de tour, pour les téléphones tenus en portrait sans vrai plein écran (iPhone)
+  const PORT = matchMedia("(orientation: portrait) and (max-width: 620px)");
+  let rot = false;
+  const isFull = () => LAND.matches || !!fsEl() || rot;
   function canFull() { const e = document.documentElement; return !!(e.requestFullscreen || e.webkitRequestFullscreen); }
+  const fsOffer = () => canFull() || PORT.matches || rot;
+  function setRot(on) {
+    rot = on && innerWidth < innerHeight;
+    const h = document.documentElement;
+    h.classList.toggle("dr-rot", rot);
+    if (rot) { h.style.setProperty("--rw", innerHeight + "px"); h.style.setProperty("--rh", innerWidth + "px"); scrollTo(0, 0); }
+    onResize();
+  }
+  function fsClick() { if (rot || (!canFull() && !fsEl())) setRot(!rot); else toggleFull(); }
   async function toggleFull() {
     const e = document.documentElement;
     try {
@@ -7184,6 +7210,7 @@ function drac(stage, hud) {
     } catch (err) { /* refusé par le navigateur : on reste comme on est */ }
   }
   function leaveFull() {
+    rot = false; document.documentElement.classList.remove("dr-rot");
     try { if (screen.orientation && screen.orientation.unlock) screen.orientation.unlock(); } catch (e) {}
     try { if (fsEl()) (document.exitFullscreen || document.webkitExitFullscreen).call(document); } catch (e) {}
     document.documentElement.classList.remove("dr-fullon");
@@ -7192,7 +7219,10 @@ function drac(stage, hud) {
   /* ---------- parcourir le plateau à deux doigts, entre deux tours ---------- */
   function bindPan(v) {
     let last = null;
-    const mid = (t) => ({ x: (t[0].clientX + t[1].clientX) / 2, y: (t[0].clientY + t[1].clientY) / 2, d: Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY) });
+    const mid = (t) => {
+      const x = (t[0].clientX + t[1].clientX) / 2, y = (t[0].clientY + t[1].clientY) / 2, d = Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
+      return rot ? { x: y, y: -x, d } : { x, y, d };   // en mode tourné, les axes de l'écran sont échangés
+    };
     const free = () => G && !G.over && !busy && !sh;
     v.addEventListener("touchstart", (e) => { if (e.touches.length === 2 && free()) { last = mid(e.touches); e.preventDefault(); } }, { passive: false });
     v.addEventListener("touchmove", (e) => {
@@ -7325,7 +7355,7 @@ function drac(stage, hud) {
     }, { card: true, locked: true });
     // la case s'agrandit depuis le plateau
     const cell = stage.querySelector(`.dr-case[data-i="${c.i}"]`), img = s.querySelector(".dr-img");
-    if (cell && img && img.animate) {
+    if (cell && img && img.animate && !rot) {
       const a = cell.getBoundingClientRect(), b = img.getBoundingClientRect();
       img.animate([{ transform: `translate(${a.left + a.width / 2 - (b.left + b.width / 2)}px, ${a.top + a.height / 2 - (b.top + b.height / 2)}px) scale(${a.width / b.width})`, opacity: .6 }, { transform: "none", opacity: 1 }], { duration: 420, easing: "cubic-bezier(.2,.9,.3,1.1)" });
     }
@@ -7420,13 +7450,17 @@ function drac(stage, hud) {
     fit();
     timers.push(setTimeout(() => { if (!busy && !sh) focusPlayer(G.turn, false); else setCam(cam, false); }, 60));
   };
-  addEventListener("resize", onResize);
+  // iPhone : la nouvelle taille de l'écran arrive parfois après l'événement, on recalcule encore un peu plus tard
+  const onTurn = () => { onResize(); [150, 400, 900].forEach((ms) => timers.push(setTimeout(onResize, ms))); };
+  addEventListener("resize", onTurn); addEventListener("orientationchange", onTurn);
+  if (LAND.addEventListener) LAND.addEventListener("change", onTurn);
   document.addEventListener("fullscreenchange", onResize); document.addEventListener("webkitfullscreenchange", onResize);
   const noZoom = lockZoom();
   setup();
   if (/drdebug/.test(location.search)) window.__drac = { D, get G() { return G; }, get cam() { return cam; }, get busy() { return busy; }, force: (...n) => { forced.push(...n); }, fast: () => { SP = { hop: 40, pause: 40, zoom: 40 }; }, roll: () => roll() };
   return () => {
-    dead = true; timers.forEach(clearTimeout); closeSheet(); removeEventListener("resize", onResize);
+    dead = true; timers.forEach(clearTimeout); closeSheet(); removeEventListener("resize", onTurn); removeEventListener("orientationchange", onTurn);
+    if (LAND.removeEventListener) LAND.removeEventListener("change", onTurn);
     document.removeEventListener("fullscreenchange", onResize); document.removeEventListener("webkitfullscreenchange", onResize);
     noZoom(); leaveFull();
   };
